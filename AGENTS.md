@@ -49,6 +49,17 @@ spec, not weakening a check. **Re-diff that file against upstream before
 reusing this tree or opening a PR**; the fork moves fast and will likely
 fix it within days.
 
+Context for the re-diff: the six entries were added against the fork at
+`main@5b563d074` (the PR #483 merge, 2026-12-20), with the release binary
+at `d674e0c42`. If upstream has since completed the `net::dns::settings`
+chain, drop our entries in favor of theirs; if not, they are
+`calls_named [ "close", "fstat", "openat", "read" ]` for
+`index_of_name`, `interface_index`, `server`, and
+`impl-Resolver::add_server/read_line/parse`, listed beside
+`impl-Resolver::of_system`'s. `README.md`'s pipeline stages re-verify
+end-to-end (`std-theorems` is resumable — delete `std.theorem` to redo
+that crate alone — then `verdict`, then the answer check).
+
 ## Contributing there
 
 The fork's own `AGENTS.md` and `CONTRIBUTING.md`, in the repo root, govern:
