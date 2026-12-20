@@ -1,0 +1,232 @@
+-- The proofs of src/main.rt's contracts.
+--
+-- The loop invariants that the goals rest on are in proofs/Invariants.antt,
+-- and the lemmas about the spec vocabulary in specs/Lemmas.antt. Each goal
+-- that the default tactic leaves is answered below, by the name that the
+-- theorem step prints.
+
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleIntegers.Integer use pos, ◌+ℤ◌
+from native.List use get_elem?, get_or, length, set
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+from Rattle.app.specs use all_below, occurrences, walk, best
+from Rattle.app.specs.Lemmas use
+    all-below-push, all-below-cons, append-assoc, append-nil, occurrences-push, length-append,
+    occurrences-le-length, occurrences-append, get_or-at, get_or-set, get_elem?-bound,
+    zero_at-set, best-is-argmax, get_or-replicate
+from Rattle.app.types use IDS
+from Rattle.core.specs.Lemmas.Auto use auto
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+from Rattle.app.crate.needs use
+    answer-loop-counts-init-goal,
+    answer-loop-counts-preserved-goal,
+    answer-loop-id-preserved-goal,
+    answer-overflow_mul-product-goal,
+    histogram-in_bounds-counts-goal,
+    histogram-loop-id-init-goal,
+    histogram-loop-id-preserved-goal,
+    histogram-overflow_add-counts-goal,
+    histogram-returns-goal,
+    parse_ids-loop-line-preserved-goal
+
+-- ---- parse_ids
+
+-- Each branch either pushes an ID below IDS, or keeps the ids as they
+-- were; both keep every kept ID below IDS.
+pub parse_ids-loop-line-preserved {𝓁} : parse_ids-loop-line-preserved-goal {𝓁}
+unfolding all_below
+parse_ids-loop-line-preserved known =
+  elim known.after-match-parse.branch
+    [ inl way ↦ elim way.if-id.branch
+        [ inl it ↦ grind
+            (known.loop-line.invariant, it.if-id.is, it.ids-is, it.push.ensures.value,
+              all-below-push IDS way.in-Ok.field-0 known.loop-line.ids
+                it.if-id.is known.loop-line.invariant)
+        | inr it ↦ grind (known.loop-line.invariant, it.ids-is) ]
+    | inr way ↦ grind (known.loop-line.invariant, way.ids-is) ]
+
+-- ---- histogram
+
+-- Initially nothing is consumed, the iterator holds all of `ids`, and
+-- every counter of the fresh array of zeroes reads zero: `occurrences`
+-- of the empty list.
+pub histogram-loop-id-init {𝓁} : histogram-loop-id-init-goal {𝓁}
+histogram-loop-id-init known =
+  ([], (grind (known.into_iter.ensures.value), λ j. grind (get_or-replicate 1024 j)))
+
+-- A yielded ID is at the head of what the iterator held, so `ids`
+-- holds it after the consumed ones, and every kept ID is below IDS.
+pub histogram-in_bounds-counts {𝓁} : histogram-in_bounds-counts-goal {𝓁}
+unfolding all_below
+histogram-in_bounds-counts known =
+  let is-head : known.loop-id.id-iterator
+      ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+    grind (known.next.ensures.value, known.in-Some.is) in
+  let in-ids : known.args.ids.now
+      ≡ known.loop-id.invariant.0 ++ known.in-Some.field-0.now ∷ known.borrow-next.new =
+    grind (known.loop-id.invariant.1.0, is-head) in
+  let below : all_below IDS
+      (known.loop-id.invariant.0 ++ known.in-Some.field-0.now ∷ known.borrow-next.new) =
+    grind (in-ids, known.requires) in
+  all-below-cons IDS known.in-Some.field-0.now below
+
+-- The counter of the yielded ID counts at most the whole input, which
+-- the slice's range bounds below 2^63.
+pub histogram-overflow_add-counts {𝓁} : histogram-overflow_add-counts-goal {𝓁}
+unfolding get_or get_elem?
+histogram-overflow_add-counts known =
+  let is-value : get_or known.loop-id.counts known.in-Some.field-0.now zero
+      ≡ known.element-counts.value =
+    get_or-at known.loop-id.counts known.in-Some.field-0.now
+      known.element-counts.value known.element-counts.is in
+  let is-count : get_or known.loop-id.counts known.in-Some.field-0.now zero
+      ≡ occurrences known.in-Some.field-0.now known.loop-id.invariant.0 =
+    known.loop-id.invariant.1.1 known.in-Some.field-0.now in
+  grind (is-value, is-count,
+    occurrences-le-length known.in-Some.field-0.now known.loop-id.invariant.0,
+    known.loop-id.invariant.1.0, length-append, known.ranges.ids-length)
+
+-- The consumed ones gain one occurrence of the yielded ID, which is at
+-- the head of what the iterator held.
+pub histogram-loop-id-preserved {𝓁} : histogram-loop-id-preserved-goal {𝓁}
+unfolding occurrences get_or set
+histogram-loop-id-preserved known =
+  let is-head : known.loop-id.id-iterator
+      ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+    grind (known.next.ensures.value, known.in-Some.is) in
+  let x-bound : known.in-Some.field-0.now < length known.loop-id.counts =
+    get_elem?-bound known.loop-id.counts known.in-Some.field-0.now
+      known.element-counts.value known.element-counts.is in
+  (known.loop-id.invariant.0 ++ [ known.in-Some.field-0.now ],
+   (grind (known.loop-id.invariant.1.0, is-head,
+       append-assoc known.loop-id.invariant.0 known.borrow-next.new
+         known.in-Some.field-0.now),
+    λ j. grind (known.loop-id.invariant.1.1 j, is-head,
+        occurrences-push j known.in-Some.field-0.now known.loop-id.invariant.0,
+        get_or-set j known.in-Some.field-0.now (known.element-counts.value + 1)
+          known.loop-id.counts x-bound,
+        get_or-at known.loop-id.counts known.in-Some.field-0.now
+          known.element-counts.value known.element-counts.is)))
+
+-- At the end the iterator holds nothing, so `ids` is the consumed ones.
+pub histogram-returns {𝓁} : histogram-returns-goal {𝓁}
+histogram-returns known = λ id.
+  let is-empty : known.loop-id.id-iterator ≡ [] =
+    grind (known.in-None.is, known.next.ensures.value) in
+  let ids-is : known.args.ids.now ≡ known.loop-id.invariant.0 =
+    grind (known.loop-id.invariant.1.0, is-empty,
+      append-nil known.loop-id.invariant.0) in
+  grind (known.loop-id.invariant.1.1 id, ids-is)
+
+-- ---- answer
+
+-- At the start, all three passes are still to come: the counter is at
+-- zero of three, the product at one, and one times what they give of
+-- the counters is what the three passes give of the input, small
+-- enough to multiply an ID into.
+pub answer-loop-counts-init {𝓁} : answer-loop-counts-init-goal {𝓁}
+answer-loop-counts-init known =
+  (3, (grind_qf, (grind_qf, grind_qf)))
+
+-- Each pass of the scan either takes the yielded count (which is
+-- strictly above the best so far, so it becomes the new best at its own
+-- position), or leaves best and best_id where they were.
+pub answer-loop-id-preserved {𝓁} : answer-loop-id-preserved-goal {𝓁}
+unfolding get_or
+answer-loop-id-preserved known =
+  elim known.loop-id.invariant.1
+  [ inl way ↦
+      elim known.if-counts-best.branch
+      [ inl it ↦
+          (grind (it.best_id-is, known.loop-id-test.is),
+           inr (grind (it.best-is, way.0),
+             grind (it.best_id-is, known.loop-id-test.is, known.wide_words),
+             grind (it.best-is, known.element-counts.is,
+               get_or-at known.loop-counts.counts known.loop-id.id
+                 known.element-counts.value known.element-counts.is),
+             λ j h. grind (way.2, h, it.best-is, way.0),
+             λ j h1 h2. grind (way.2, h1, h2, it.best-is, way.0,
+               known.element-counts.is,
+               get_or-at known.loop-counts.counts known.loop-id.id
+                 known.element-counts.value known.element-counts.is)))
+      | inr it ↦
+          (grind (it.best_id-is, way.1),
+           inl (grind (it.best-is, way.0),
+             grind (it.best_id-is, way.1),
+             λ j h. grind (way.2, h, it.if-counts-best.is, way.0,
+               known.element-counts.is,
+               get_or-at known.loop-counts.counts known.loop-id.id
+                 known.element-counts.value known.element-counts.is)))
+      ]
+  | inr way ↦
+      elim known.if-counts-best.branch
+      [ inl it ↦
+          (grind (it.best_id-is, known.loop-id-test.is),
+           inr (grind (it.best-is, way.0),
+             grind (it.best_id-is, known.loop-id-test.is, known.wide_words),
+             grind (it.best-is, known.element-counts.is,
+               get_or-at known.loop-counts.counts known.loop-id.id
+                 known.element-counts.value known.element-counts.is),
+             λ j h. grind (way.3, way.4, h, it.best-is),
+             λ j h1 h2. grind (way.3, way.4, h1, h2, it.best-is,
+               known.element-counts.is,
+               get_or-at known.loop-counts.counts known.loop-id.id
+                 known.element-counts.value known.element-counts.is)))
+      | inr it ↦
+          (grind (it.best_id-is, way.1),
+           inr (grind (way.0, it.best-is),
+             grind (it.best_id-is, way.1, known.loop-id-test.is),
+             grind (it.best-is, way.2),
+             λ j h. grind (way.3, h, it.best-is),
+             λ j h1 h2. grind (way.4, h1, h2, it.best-is,
+               it.if-counts-best.is, known.element-counts.is,
+               get_or-at known.loop-counts.counts known.loop-id.id
+                 known.element-counts.value known.element-counts.is)))
+      ]
+  ]
+
+-- The product so far times the passes still to come stays below what
+-- fits: the pass counter is below three, so there is a pass left to
+-- count against, and the picked ID is below IDS.
+pub answer-overflow_mul-product {𝓁} : answer-overflow_mul-product-goal {𝓁}
+answer-overflow_mul-product known =
+  grind (known.loop-counts.invariant, known.loop-id.invariant.0,
+    known.loop-counts-test.is)
+
+-- One pass: the picked ID is `specs.best` of the counters (the scan
+-- names it), zeroing it is what `walk` does, and the product gains it.
+pub answer-loop-counts-preserved {𝓁} : answer-loop-counts-preserved-goal {𝓁}
+unfolding walk
+answer-loop-counts-preserved known =
+  let rest = known.loop-counts.invariant.0 in
+  let rest' = rest - suc zero in
+  let best-is : best known.loop-counts.counts ≡ known.loop-id.best_id =
+    elim known.loop-id.invariant.1
+      [ inl way ↦
+          grind (way.1,
+            best-is-argmax known.loop-counts.counts zero
+              (grind (known.ranges.counts-length))
+              (grind (known.ranges.counts-length))
+              (λ j h. absurd (omega only h))
+              (λ j h1 h2. grind (way.2, h2, known.ranges.counts-length)))
+      | inr way ↦
+          best-is-argmax known.loop-counts.counts known.loop-id.best_id
+            (grind (known.ranges.counts-length))
+            (grind (known.loop-id.invariant.0, known.ranges.counts-length))
+            (λ j h. grind (way.3, h, way.2))
+            (λ j h₁ h₂. grind (way.4, h₁, h₂, way.2, known.ranges.counts-length))
+      ] in
+  let is-suc : rest ≡ suc rest' =
+    grind (known.loop-counts.invariant.1.0, known.loop-counts-test.is) in
+  (rest',
+   (grind (known.loop-counts.invariant.1.0, known.loop-counts-test.is),
+    (grind (known.loop-counts.invariant.1.1.0, best-is, is-suc,
+        known.product.result, known.ranges.counts-length,
+        zero_at-set known.loop-id.best_id known.loop-counts.counts),
+     grind (known.loop-counts.invariant.1.1.1, known.product.result,
+        known.loop-id.invariant.0, is-suc))))

@@ -1,0 +1,80 @@
+-- AoC 2026 day 1, part 1: the spec vocabulary for src/main.rt's clauses.
+--
+-- The compiler mounts this folder as `specs`, so a clause names these
+-- definitions through that path (specs.occurrences and so on), with the
+-- Rattle prelude beside them. Until then the same definitions are
+-- checkable on their own: `antt check specs` from this folder, whose
+-- antt-project.json mounts AnTT's library.
+--
+-- Contracts see a program's values as mathematics: a u32 or usize is a
+-- natural number, an array or Vec is a list. So each spec below says in
+-- two or three clauses what a loop of the program does in ten.
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌*◌, ◌<◌
+from native.Bool use eqb, ltb
+from native.List use get_or
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+
+-- Lemmas about the vocabulary above, which the proofs of the goals name.
+pub mod Lemmas
+
+-- Every element of a list is below a limit.
+--
+-- histogram requires this of its input, which is what makes indexing a
+-- counter by an ID safe: the puzzle's fine print "every ID in this
+-- puzzle's input is below 1024", as an obligation on every caller.
+abbrev pub all_below : ℕ → List ℕ → Type 0
+all_below _ [] = Unit {0}
+all_below limit (x ∷ rest) = (x < limit) × all_below limit rest
+
+-- How often a number appears in a list.
+--
+-- histogram's ensures: the bucket named by an ID holds the number of
+-- appearances of that ID among the input.
+abbrev pub occurrences : ℕ → List ℕ → ℕ
+occurrences _ [] = zero
+occurrences id (x ∷ rest) = cond (eqb x id) 1 0 + occurrences id rest
+
+-- How many entries of a list are positive: a lower bound on the number
+-- of distinct IDs in a histogram.
+--
+-- answer requires three, which is the puzzle's other fine print
+-- ("fewer than three distinct IDs never happens"), and what rules out
+-- the empty-buckets sentinel path.
+abbrev pub positives : List ℕ → ℕ
+positives [] = zero
+positives (c ∷ rest) = cond (ltb zero c) 1 0 + positives rest
+
+-- The first position of a list's maximum, ties to the least: the ID one
+-- pass of the answer loop picks.
+abbrev pub best : List ℕ → ℕ
+best [] = zero
+best (c ∷ rest) = cond (ltb c (get_or rest (best rest) zero)) (suc (best rest)) zero
+
+-- One position of a list, zeroed out.
+abbrev pub zero_at : ℕ → List ℕ → List ℕ
+zero_at _ [] = []
+zero_at zero (c ∷ rest) = 0 ∷ rest
+zero_at (suc i) (c ∷ rest) = c ∷ zero_at i rest
+
+-- The first `n` entries of a list.
+abbrev pub take : ℕ → List ℕ → List ℕ
+take zero _ = []
+take (suc _) [] = []
+take (suc n) (c ∷ rest) = c ∷ take n rest
+
+-- The largest entry of a list, zero when it is empty.
+abbrev pub top : List ℕ → ℕ
+top [] = zero
+top (c ∷ rest) = cond (ltb c (top rest)) (top rest) c
+
+-- Pick the best ID, take it out, and again, as long as there are passes
+-- left; their product.
+abbrev pub walk : ℕ → List ℕ → ℕ
+walk zero _ = 1
+walk (suc n) cs = best cs * walk n (zero_at (best cs) cs)
+
+-- The answer: the product of the three IDs with the highest counts.
+abbrev pub part1 : List ℕ → ℕ
+part1 cs = walk 3 cs

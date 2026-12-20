@@ -1,0 +1,113 @@
+// AoC 2026 day 1 — "Dusty Shed", part 1.
+// Ported from aoc-bend-2026/d01/run.bend.
+//
+// The input is container IDs, one per line. Blank lines are not IDs: in
+// particular the trailing newline's empty line would count as a phantom
+// id 0. The answer is the product of the three most common IDs — the IDs
+// themselves, never their counts.
+//
+// The puzzle's fine print, load-bearing here:
+//
+//   * every ID is below IDS, because the histogram keeps one counter per
+//     ID: `parse_ids` keeps only such lines and promises so, and
+//     `histogram` requires it of every caller; and
+//   * fewer than three distinct IDs never happens — but `answer` needs no
+//     such `requires`: its sentinel path returns 0, which is what
+//     `specs.part1` gives there as well (see its doc).
+//
+// Under stage0 --unproved these clauses are parsed but not checked; the
+// full compiler checks them. The specs they name are real AnTT, checked
+// as `antt check specs` from this folder (the project file mounts AnTT's
+// library), and proved against in proofs/.
+
+#![targets("x86_64-linux")]
+
+use std::fs;
+
+/// One counter per ID. Every ID in this puzzle's input is below this.
+const IDS: usize = 1024;
+
+ghost { from native.List use get_or };
+
+/// Each real line of the text, as a number.
+///
+/// A line is data only when it parses *and* names a container of this
+/// puzzle: the empty line that a trailing newline creates is not an ID
+/// (the phantom id 0), and neither is a number at or above IDS, which no
+/// container of this puzzle has (the puzzle's fine print). Promising that
+/// here is what lets `main` discharge `histogram`'s requires.
+#[total]
+fn parse_ids(text: &str) -> Vec<u32>
+    ensures { specs.all_below types.IDS result }
+{
+    let mut ids = Vec::new();
+    for line in text.lines() {
+        if let Ok(id) = line.trim().parse::<u32>() {
+            if id < IDS as u32 {
+                ids.push(id);
+            }
+        }
+    }
+    ids
+}
+
+/// One counter per ID that appears: the bucket named by an ID holds the
+/// number of appearances of that ID among `ids`.
+///
+/// The counters are `u64` because a bucket counts at most the input's
+/// length, which the slice's own range bounds below 2^63: `u32` counters
+/// could not prove their `+ 1` in.
+#[total]
+fn histogram(ids: &[u32]) -> [u64; IDS]
+    requires { specs.all_below types.IDS ids.now }
+    ensures { (id : ℕ) → get_or result id 0 ≡ specs.occurrences id ids.now }
+{
+    let mut counts = [0; IDS];
+    for &id in ids {
+        counts[id as usize] += 1;
+    }
+    counts
+}
+
+/// The product of the three IDs with the highest counts.
+///
+/// Three passes of the counters, each taking the maximum by count and then
+/// zeroing it out: the top of a sort by count, without a sort. Ties go to
+/// the lowest ID; the puzzle's sample has no ties, and its input's one
+/// tie (two IDs appear 6 times each) sits inside the three winners either
+/// way, so both answers agree.
+///
+/// No sentinel: a pass that finds only zeroes picks index 0 and multiplies
+/// the product by 0 — which is also what `specs.walk` does there (its
+/// `best` ties to index 0) — so with fewer than three positive counters
+/// the answer is 0 on both sides, and the puzzle's fine print ("fewer than
+/// three never happens") needs no `requires` of this function's callers.
+#[total]
+fn answer(mut counts: [u64; IDS]) -> u64
+    ensures { result ≡ specs.part1 counts }
+{
+    let mut product = 1u64;
+    for _ in 0..3 {
+        let mut best = 0u64;
+        let mut best_id = 0u32;
+        for id in 0..IDS {
+            if counts[id] > best {
+                best = counts[id];
+                best_id = id as u32;
+            }
+        }
+        product = product * (best_id as u64);
+        counts[best_id as usize] = 0;
+    }
+    product
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let path = std::env::args().nth(1).unwrap_or("sample.txt".to_string());
+    let Some(text) = fs::read_to_string(path).ok() else {
+        return 1;
+    };
+    println!("part 1 answer: {}", answer(histogram(&parse_ids(&text))));
+    0
+}

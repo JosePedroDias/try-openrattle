@@ -1,0 +1,231 @@
+-- Lemmas about the spec vocabulary, each by induction on a list.
+--
+-- They live here, in specs/ and not in proofs/, because a goal of
+-- src/main.rt names them: what a `histogram` counter or an `answer`
+-- pass is made of, and so what a caller that reads the contract may
+-- lean on.
+
+mod Lemmas where
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, max
+from native.Bool use eqb, eqb-eq-true_iff
+from native.List use get_elem?, get_or, length, replicate, set
+from std.Bool use cond, false, true
+from std.Option use none, some
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌≡◌
+from Rattle.app.specs use all_below, occurrences, take, top, best, zero_at, walk
+
+-- ---- all_below
+
+-- Appending one below the limit keeps every entry below it.
+pub all-below-push : (limit x : ℕ) (cs : List ℕ) → x < limit → all_below limit cs
+    → all_below limit (cs ++ [ x ])
+unfolding all_below
+all-below-push _ _ [] x< _ = (x<, record {})
+all-below-push _ _ (_ ∷ rest) x< (c<, rest<) = (c<, all-below-push _ _ rest x< rest<)
+
+-- A list with every entry below a limit, of which one is appended, holds
+-- that one below the limit too.
+pub all-below-cons : (limit x : ℕ) {cs more : List ℕ} → all_below limit (cs ++ x ∷ more)
+    → x < limit
+unfolding all_below ◌++◌
+all-below-cons _ _ {cs = []} below = below.0
+all-below-cons _ _ {cs = c ∷ rest} below = all-below-cons _ _ {cs = rest} below.1
+
+-- The length of a list is the lengths of its parts.
+pub length-append : (cs more : List ℕ) → length (cs ++ more) ≡ length cs + length more
+unfolding length ◌++◌
+length-append [] more = omega
+length-append (_ ∷ rest) more = grind only (length-append rest more)
+
+-- ---- occurrences
+
+-- A number appears at most once per entry.
+pub occurrences-le-length : (x : ℕ) (cs : List ℕ) → occurrences x cs ≤ length cs
+unfolding occurrences length
+occurrences-le-length _ [] = omega
+occurrences-le-length x (_ ∷ rest) = grind only (occurrences-le-length x rest)
+
+-- The head of a list appears in it.
+pub occurrences-head : (x : ℕ) (rest : List ℕ) → 0 < occurrences x (x ∷ rest)
+unfolding occurrences
+occurrences-head x rest =
+  let it : eqb x x ≡ true = grind_qf in grind only (it)
+
+
+-- The occurrences in two appended parts add up.
+pub occurrences-append : (j : ℕ) (cs more : List ℕ)
+    → occurrences j (cs ++ more) ≡ occurrences j cs + occurrences j more
+unfolding occurrences ◌++◌
+occurrences-append _ [] _ = omega
+occurrences-append j (c ∷ rest) more = grind only (occurrences-append j rest more)
+
+
+-- The entries of two appended parts, in one.
+pub append-assoc : (cs more : List ℕ) (x : ℕ) → cs ++ x ∷ more ≡ (cs ++ [ x ]) ++ more
+unfolding ◌++◌
+append-assoc [] _ _ = refl
+append-assoc (c ∷ rest) more x = ap (λ it. c ∷ it) (append-assoc rest more x)
+
+-- Pushing one entry counts it for its own number.
+pub occurrences-push : (j x : ℕ) (cs : List ℕ)
+    → occurrences j (cs ++ [ x ]) ≡ occurrences j cs + cond (eqb x j) 1 0
+unfolding occurrences ◌++◌
+occurrences-push _ _ [] = omega
+occurrences-push j x (c ∷ rest) = grind only (occurrences-push j x rest)
+
+-- ---- get_or, past the end of a list
+
+-- Every entry of a fresh array of zeroes reads zero.
+pub get_or-replicate : (count j : ℕ) → get_or (replicate count zero) j zero ≡ zero
+unfolding replicate get_or
+get_or-replicate zero _ = refl
+get_or-replicate (suc _) zero = refl
+get_or-replicate (suc count) (suc j) = get_or-replicate count j
+
+-- The entry that a list appended with one has at its own length.
+pub get_or-appended : (cs : List ℕ) (c : ℕ) → get_or (cs ++ [ c ]) (length cs) zero ≡ c
+get_or-appended [] _ = refl
+get_or-appended (_ ∷ rest) c = get_or-appended rest c
+
+-- Below that, appending one changes nothing.
+pub get_or-append-below : (cs : List ℕ) (c j : ℕ) → j < length cs
+    → get_or (cs ++ [ c ]) j zero ≡ get_or cs j zero
+unfolding get_or ◌++◌
+get_or-append-below [] _ _ below = absurd (omega only below)
+get_or-append-below (_ ∷ _) _ zero _ = refl
+get_or-append-below (_ ∷ rest) c (suc j) below = get_or-append-below rest c j (omega only below)
+
+-- A `some` read of a list reads its value.
+pub get_or-at : (cs : List ℕ) (i v : ℕ) → get_elem? cs i ≡ some v → get_or cs i zero ≡ v
+unfolding get_or get_elem?
+get_or-at [] _ _ is = grind (is)
+get_or-at (c ∷ _) zero v is = grind (is)
+get_or-at (_ ∷ rest) (suc i) v is = get_or-at rest i v is
+
+-- Setting a position changes its own read and no other.
+pub get_or-set : (j x v : ℕ) (cs : List ℕ) → x < length cs
+    → get_or (set cs x v) j zero ≡ cond (eqb j x) v (get_or cs j zero)
+unfolding get_or set
+get_or-set zero zero _ (c ∷ _) _ = refl
+get_or-set (suc _) zero _ (c ∷ _) _ = grind
+get_or-set zero (suc _) _ (c ∷ _) _ = grind
+get_or-set (suc j) (suc x) v (c ∷ rest) hx = grind only (get_or-set j x v rest (omega only hx))
+get_or-set _ _ _ [] hx = absurd (omega only hx)
+
+-- Appending nothing changes a list.
+pub append-nil : (cs : List ℕ) → cs ++ [] ≡ cs
+unfolding ◌++◌
+append-nil [] = refl
+append-nil (c ∷ rest) = ap (λ it. c ∷ it) (append-nil rest)
+
+-- A `some` read is in range.
+pub get_elem?-bound : (cs : List ℕ) (i v : ℕ) → get_elem? cs i ≡ some v → i < length cs
+unfolding get_elem? length
+get_elem?-bound [] _ _ is = grind (is)
+get_elem?-bound (c ∷ _) zero _ _ = omega
+get_elem?-bound (_ ∷ rest) (suc i) v is =
+  omega only (get_elem?-bound rest i v is)
+
+-- ---- take
+
+-- Taking one more entry reads that one, and everything before it.
+pub take-append : (cs : List ℕ) (i : ℕ) → i < length cs
+    → take (suc i) cs ≡ take i cs ++ [ get_or cs i zero ]
+unfolding take ◌++◌ get_or
+take-append [] _ below = absurd (omega only below)
+take-append (_ ∷ _) zero _ = refl
+take-append (c ∷ rest) (suc i) below = ap (λ it. c ∷ it) (take-append rest i (omega only below))
+
+-- Taking a list's whole length keeps it.
+pub take-full : (cs : List ℕ) (n : ℕ) → length cs ≡ n → take n cs ≡ cs
+unfolding take length
+take-full [] zero _ = refl
+take-full [] (suc n) is = absurd (omega only is)
+take-full (c ∷ rest) zero is = absurd (omega only is)
+take-full (c ∷ rest) (suc n) is = ap (λ it. c ∷ it) (take-full rest n (omega only is))
+
+-- ---- zero_at
+
+-- Zeroing a position is setting it to zero.
+pub zero_at-set : (b : ℕ) (cs : List ℕ) → zero_at b cs ≡ set cs b zero
+unfolding zero_at set
+zero_at-set zero [] = refl
+zero_at-set zero (_ ∷ _) = refl
+zero_at-set (suc _) [] = refl
+zero_at-set (suc b) (c ∷ rest) = ap (λ it. c ∷ it) (zero_at-set b rest)
+
+-- ---- top
+
+-- Every entry is at most the top of the list it heads.
+pub top-ge : (c : ℕ) (cs : List ℕ) → c ≤ top (c ∷ cs)
+unfolding top
+top-ge _ _ = grind
+
+-- The top of a list appended with one is the top of the two.
+pub top-append : (c : ℕ) (cs : List ℕ) → top (cs ++ [ c ]) ≡ max (top cs) c
+unfolding top ◌++◌
+top-append _ [] = grind
+top-append c (_ ∷ rest) = grind only (top-append c rest)
+
+-- The top of a list is at least the top of its tail.
+pub top-cons-ge : (c : ℕ) (rest : List ℕ) → top rest ≤ top (c ∷ rest)
+unfolding top
+top-cons-ge _ _ = grind
+
+-- Every entry of a nonempty list is at most its top.
+pub top-ge-at : (cs : List ℕ) (j : ℕ) → j < length cs → get_or cs j zero ≤ top cs
+unfolding top get_or length
+top-ge-at [] _ below = absurd (omega only below)
+top-ge-at (c ∷ rest) zero _ = top-ge c rest
+top-ge-at (c ∷ rest) (suc j) below =
+  let it : get_or rest j zero ≤ top rest = top-ge-at rest j (omega only below) in
+  grind only (it, top-cons-ge c rest)
+
+-- ---- best
+
+-- The value at `best` is the top.
+pub best-is-top : (cs : List ℕ) → 0 < length cs → get_or cs (best cs) zero ≡ top cs
+unfolding best top get_or
+best-is-top [] long = absurd (omega only long)
+best-is-top (c ∷ []) _ = grind
+best-is-top (c ∷ d ∷ more) long = grind only (best-is-top (d ∷ more) (omega only long))
+
+-- `best` never passes the length of its list.
+pub best-below-length : (cs : List ℕ) → 0 < length cs → best cs < length cs
+unfolding best length
+best-below-length [] long = absurd (omega only long)
+best-below-length (c ∷ []) _ = grind
+best-below-length (c ∷ d ∷ more) long =
+  grind only (best-below-length (d ∷ more) (omega only long),
+      best-is-top (d ∷ more) (omega only long))
+
+-- Appending one that is larger puts the best position at the end.
+pub best-append-above : (c : ℕ) (cs : List ℕ) → top cs < c → best (cs ++ [ c ]) ≡ length cs
+unfolding best top get_or ◌++◌
+best-append-above _ [] _ = grind
+best-append-above c (d ∷ rest) above =
+  let it : top rest < c = grind only above in
+  grind only (above, it, best-append-above c rest it, top-ge d rest, get_or-appended rest c)
+
+-- The position that the answer loop's scan names: `best` picks the first
+-- position of the largest count, ties to the least.
+pub best-is-argmax : (cs : List ℕ) (b : ℕ) → 0 < length cs → b < length cs
+    → ((j : ℕ) → (j < b) → get_or cs j zero < get_or cs b zero)
+    → ((j : ℕ) → (b ≤ j) → (j < length cs) → get_or cs j zero ≤ get_or cs b zero)
+    → best cs ≡ b
+unfolding best top get_or length
+best-is-argmax [] _ long _ _ _ = absurd (omega only long)
+best-is-argmax (c ∷ []) zero long _ _ _ = grind
+best-is-argmax (c ∷ d ∷ more) zero long short _ after =
+  grind only (long, short, after,
+      best-is-top (d ∷ more) (omega only long),
+      best-below-length (d ∷ more) (omega only long))
+best-is-argmax (c ∷ rest) (suc b') long short before after =
+  grind only (long, short, before, after,
+      best-is-top rest (omega only short),
+      top-ge-at rest b' (omega only short),
+      best-is-argmax rest b' (omega only short) (omega only short)
+        (λ j h. before (suc j) (omega only h))
+        (λ j h₁ h₂. after (suc j) (omega only h₁) (omega only h₂)))

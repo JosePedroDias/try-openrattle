@@ -1,0 +1,75 @@
+-- The loop invariants of src/main.rt's contracts.
+--
+-- Each record fills one field of a compiler-generated `given` record: a
+-- function from one loop's state to the type that every iteration of it
+-- keeps. What each loop is doing, in one line each:
+--
+--   * parse_ids scans lines and keeps only IDs below IDS, so every ID it
+--     keeps is below IDS; the `push` gives `new ≡ old ++ [value]`.
+--   * histogram scans the ids, so what it has not scanned yet is the rest
+--     of the input: against the ids that the iterator still holds, each
+--     counter is the number of appearances of its ID among the rest.
+--   * answer's inner scan keeps, in best and best_id, the largest count
+--     among 0..id and its first position — or nothing, while no positive
+--     count has shown, which is where best and best_id start.
+--   * answer's three passes walk the counters: after each pass the
+--     product times what the passes still to come give of the counters
+--     now is what the three passes give of the input, and it stays small
+--     enough to multiply an ID into without passing u64.
+--
+-- The default tactic proves that each iteration keeps these, with the
+-- facts that the compiler knows at each step; the goals that it leaves go
+-- in proofs/Lib.antt, and the lemmas that those need beside them.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleIntegers.Integer use pos, ◌+ℤ◌
+from std.Path use ◌≡◌
+from std.Logic use inl, inr, ◌⊎◌
+from native.List use get_or, length
+from std.List use List, [], ◌++◌, ◌∷◌
+from Rattle.app.specs use all_below, occurrences, walk
+from Rattle.app.types use IDS
+from Rattle.app.crate.given use parse_ids-given, histogram-given, answer-given
+
+-- The inner scan of `answer`: best is the largest count among the
+-- positions it has walked (0..id), at its first position best_id — or
+-- best and best_id are zero, while every count before id is.
+-- (Its exit, at id = 1024, is what `Lemmas.best-is-argmax` bridges to
+-- `specs.best`, for the outer loop's walk.)
+abbrev pub ArgMax : List ℕ → ℕ → ℕ → ℕ → Type 0
+ArgMax counts best best_id id =
+    (best_id < IDS)
+  × (((best ≡ zero) × (best_id ≡ zero) × ((j : ℕ) → (j < id) → get_or counts j zero ≡ zero))
+        ⊎ ((0 < best) × (best_id < id) × (best ≡ get_or counts best_id zero)
+            × ((j : ℕ) → (j < best_id) → get_or counts j zero < best)
+            × ((j : ℕ) → (best_id ≤ j) → (j < id) → get_or counts j zero ≤ best)))
+
+-- Every ID kept so far is below IDS.
+abbrev pub parse_ids {𝓁} : parse_ids-given {𝓁, _}
+parse_ids = record {
+  loop-line = λ now. all_below IDS now.ids;
+}
+
+-- Against the ids the iterator still holds, each counter is the
+-- appearances of its ID among the ids consumed so far: `ids` is the
+-- consumed ones appended to the iterator's, and a yielded ID is at the
+-- head of what the iterator held.
+abbrev pub histogram {𝓁} : histogram-given {𝓁, _}
+histogram = record {
+  loop-id = λ now. (consumed : List ℕ)
+      × ((now.args.ids.now ≡ consumed ++ now.id-iterator)
+        × ((j : ℕ) → get_or now.counts j zero ≡ occurrences j consumed));
+}
+
+-- The three passes of `answer`, as `specs.walk` runs them.
+abbrev pub answer {𝓁} : answer-given {𝓁, _}
+answer = record {
+  loop-counts = λ now. (rest : ℕ)
+      × ((now.for-counter +ℤ pos rest ≡ pos 3)
+        × ((walk 3 now.args.counts ≡ now.product * walk rest now.counts)
+          × (now.product * (IDS ^ rest) < 2 ^ 64)));
+  loop-id = λ now. ArgMax now.counts now.best now.best_id now.id;
+}
